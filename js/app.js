@@ -2,7 +2,7 @@
 {
 'use strict';
 const J = window.JOT, MATHS = window.MATHS || [], SCI = window.SCIENCE || [], READ = window.READING || [], RPL = window.READING_PLACEMENT || [];
-const $ = s => document.querySelector(s);
+const ART = window.ART, $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const plain = h => String(h).replace(/<sup>(.*?)<\/sup>/g, '^$1').replace(/<span class="fr"><span>(.*?)<\/span><span>(.*?)<\/span><\/span>/g, (m, a, b) => (/^[\w.−-]+$/.test(a) ? a : '(' + a + ')') + '/' + (/^[\w.]+$/.test(b) ? b : '(' + b + ')')).replace(/<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
 const rand = Math.random, pick = a => a[Math.floor(rand() * a.length)], shuffle = J.shuffle;
@@ -17,7 +17,7 @@ const SUBJ = {
   science: { name: 'Science', c: 'var(--cs)', v: 'var(--sci)', paper: 'lined', strands: ['Biology', 'Chemistry', 'Physics'] },
   reading: { name: 'Reading', c: 'var(--ce)', v: 'var(--eng)', paper: 'lined' }
 };
-const KIDCOL = ['#7b3fe4', '#e8590c', '#0c8599', '#c2255c', '#2b8a3e', '#5f3dc4'];
+const KIDCOL = ['#3350ff', '#c94b0c', '#08788a', '#b3275f', '#14794a', '#6a3fd1'];
 const RSK = { retrieve: 'Finding information', infer: 'Inference', vocab: 'Vocabulary in context', sequence: 'Sequencing', summarise: 'Summarising', predict: 'Predicting', author: 'Writer’s methods' };
 const RTIP = { retrieve: 'Find the exact sentence in the text before choosing.', infer: 'Look for clues: actions, speech and descriptions show feelings and motives.', vocab: 'Re-read the sentence around the word and swap in each option.', sequence: 'Skim for time words: first, then, later, finally.', summarise: 'Ask: what is the whole passage mostly about?', predict: 'Use what you know about the characters so far.', author: 'Ask what effect a word or structure has on the reader, and why the writer chose it.' };
 
@@ -114,15 +114,37 @@ function workingAt(k, subj) {
   return w;
 }
 const counts = (k, subj) => { const list = skillsOf(subj).filter(s => tierOK(k, s)), c = { secure: 0, weak: 0, total: list.length }; list.forEach(s => { const t = stat(k, s); if (t === 'secure') c.secure++; if (t === 'weak') c.weak++; }); return c; };
+// skills that lean on an earlier one: if the earlier one is shaky, teach that first
+const PRE = { 'y4-shortmult': 'y4-tables', 'y5-shortdiv': 'y4-tables', 'y5-longmult': 'y4-shortmult', 'y6-longdiv': 'y5-shortdiv', 'y6-fracops': 'y5-fracadd', 'y8-fracmixed': 'y6-fracops', 'y6-pctof': 'y5-percent', 'y8-pctchange': 'y6-pctof', 'y9-compound': 'y8-pctchange', 'y10-reversepct': 'y8-pctchange', 'y11-growth': 'y9-compound', 'y7-averages': 'y6-mean', 'y8-ratioshare': 'y6-ratio', 'y10-proportion': 'y6-ratio', 'y10-similar': 'y6-ratio', 'y7-solve': 'y6-algebra', 'y8-solve2': 'y7-solve', 'y9-simeq': 'y7-solve', 'y9-inequalities': 'y7-solve', 'y9-rearrange': 'y7-solve', 'y7-angles': 'y5-angles', 'y9-angles': 'y7-angles', 'y11-circlethm': 'y7-angles', 'y9-prisms': 'y6-volume', 'y7-hcflcm': 'y5-factors', 'y7-primefactors': 'y5-factors', 'y9-expand2': 'y8-expand', 'y9-factorise': 'y8-expand', 'y10-quadsolve': 'y9-factorise', 'y10-quadformula': 'y10-quadsolve', 'y11-completesq': 'y9-expand2', 'y11-algfrac': 'y9-factorise', 'y10-trig': 'y9-pythag', 'y11-sinecos': 'y10-trig', 'y11-arcs': 'y8-circles', 'y10-probtree': 'y8-prob', 'y10-sfcalc': 'y8-stdform', 'y10-fracindices': 'y8-indices' };
+const shaky = (k, sk) => { const m = k.m[sk.id]; return !!(m && m.n) && (stat(k, sk) === 'weak' || m.p < .4); };
+const rootOf = (k, sk) => { let s = sk; for (let i = 0; i < 6; i++) { const p = SK[PRE[s.id]]; if (!p || !shaky(k, p)) break; s = p; } return s; };
+// Who gets a lesson first: anything new, weak or still shaky that hasn't been taught, or that was left for another day.
+// A skill they already get right goes straight to questions.
+function needsLesson(k, sk) {
+  const m = k.m[sk.id], t = stat(k, sk);
+  if (m && m.park && !(m.taught > m.park)) return true;
+  if (m && m.taught) return t === 'weak' && Date.now() - m.taught > 7 * 864e5;
+  return t === 'weak' || t === 'new' || (t === 'learning' && m.p < .6);
+}
+// weakest first: most wrong answers, but something left yesterday after a lesson gets a day's rest
+function weakFirst(k, pool) {
+  const need = s => { const m = k.m[s.id]; return m.n - m.c - (m.park && Date.now() - m.park < 36 * 36e5 ? 100 : 0); };
+  return [...new Set(pool.filter(s => stat(k, s) === 'weak').sort((a, b) => need(b) - need(a) || a.year - b.year).map(s => rootOf(k, s)))];
+}
+// A day's skills: something they can do to warm up, then the weakest skill, then new ground. Two lessons at most.
 function pickSkills(k, subj, n) {
-  const pool = skillsOf(subj).filter(s => tierOK(k, s)), wa = Math.max(1, workingAt(k, subj)), byP = (a, b) => pOf(k, a) - pOf(k, b);
-  const weak = pool.filter(s => stat(k, s) === 'weak').sort(byP).slice(0, 1);
-  const front = pool.filter(s => !weak.includes(s) && s.year <= wa + 1 && (stat(k, s) === 'new' || stat(k, s) === 'learning' || (stat(k, s) === 'likely' && s.year >= wa))).sort((a, b) => a.year - b.year || byP(a, b));
-  const fr = []; const strands = new Set(); for (const s of front) { if (fr.length >= n - weak.length - 1) break; if (!strands.has(s.strand) || front.length < 8) { fr.push(s); strands.add(s.strand); } }
-  const rev = pool.filter(s => stat(k, s) === 'secure' && k.m[s.id] && Date.now() - k.m[s.id].last > 3 * 864e5).sort((a, b) => k.m[a.id].last - k.m[b.id].last).slice(0, 1);
-  let out = rev.concat(fr, weak);
-  if (out.length < n) out = out.concat(pool.filter(s => !out.includes(s) && s.year <= wa + 1 && stat(k, s) !== 'secure').sort(byP).slice(0, n - out.length));
-  return out.slice(0, n);
+  const pool = skillsOf(subj).filter(s => tierOK(k, s)), wa = Math.max(1, workingAt(k, subj)), byP = (a, b) => pOf(k, a) - pOf(k, b), last = s => k.m[s.id] ? k.m[s.id].last || 0 : 0;
+  const weak = weakFirst(k, pool), out = [], strands = new Set(); let lessons = 0;
+  const add = s => { if (out.length >= n || out.includes(s)) return; const L = needsLesson(k, s); if (L && lessons >= 2) return; out.push(s); strands.add(s.strand); if (L) lessons++; };
+  pool.filter(s => stat(k, s) === 'secure' && Date.now() - last(s) > 3 * 864e5 && k.m[s.id]).sort((a, b) => last(a) - last(b)).slice(0, 1).forEach(add);
+  weak.slice(0, weak.length >= 3 && n >= 4 ? 2 : 1).forEach(add);
+  const front = pool.filter(s => !weak.includes(s) && rootOf(k, s) === s && s.year <= wa + 1 && (['new', 'learning'].includes(stat(k, s)) || (stat(k, s) === 'likely' && s.year >= wa))).sort((a, b) => a.year - b.year || byP(a, b));
+  front.forEach(s => { if (!strands.has(s.strand) || front.length < 8) add(s); });
+  front.forEach(add); weak.forEach(add);
+  pool.filter(s => s.year <= wa + 1 && stat(k, s) === 'likely').sort((a, b) => b.year - a.year).forEach(add);
+  pool.filter(s => k.m[s.id]).sort((a, b) => last(a) - last(b)).forEach(add);
+  const i = out.findIndex(s => !needsLesson(k, s)); if (i > 0) out.unshift(out.splice(i, 1)[0]);
+  return out;
 }
 function nextPassage(k) {
   const L = Math.floor(k.rlevel), unread = READ.filter(p => !k.rd[p.id]);
@@ -169,7 +191,7 @@ async function askClaude(prompt, json) {
 /* ---------- rendering helpers ---------- */
 const main = () => $('#main');
 function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
-function setSub(subj) { document.documentElement.style.setProperty('--sub', SUBJ[subj] ? SUBJ[subj].v : 'var(--maths)'); }
+function setSub(subj) { const s = SUBJ[subj] || SUBJ.maths, r = document.documentElement.style; r.setProperty('--sub', s.v); r.setProperty('--fill', s.c); }
 const tick = '<svg viewBox="0 0 46 40" aria-hidden="true"><path d="M5 22 L17 34 L41 6"/></svg>';
 const cross = '<svg viewBox="0 0 46 40" aria-hidden="true"><path d="M9 6 L37 34 M37 6 L9 34"/></svg>';
 const CALC_SVG = '<svg viewBox="0 0 16 20" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="4.2" y="4.2" width="7.6" height="3.6" rx=".8" fill="currentColor"/><g fill="currentColor"><circle cx="5.2" cy="11.4" r="1.1"/><circle cx="8" cy="11.4" r="1.1"/><circle cx="10.8" cy="11.4" r="1.1"/><circle cx="5.2" cy="15.2" r="1.1"/><circle cx="8" cy="15.2" r="1.1"/><circle cx="10.8" cy="15.2" r="1.1"/></g></svg>';
@@ -181,8 +203,11 @@ const star = '<svg class="sticker" viewBox="0 0 60 60" aria-hidden="true"><circl
 function renderTop() {
   const k = kid(), setup = !S.kids.length || ob;
   $('#kids').innerHTML = setup ? '' : S.kids.map((x, i) => '<button class="chip" data-act="kid" data-id="' + x.id + '" aria-pressed="' + (k && x.id === k.id) + '"><i style="background:' + KIDCOL[i % KIDCOL.length] + '">' + esc(x.name[0] || '?').toUpperCase() + '</i>' + esc(x.name) + '</button>').join('');
-  const cur = sess ? '' : view;
-  $('#navs').innerHTML = setup ? '' : [['home', 'Today'], ['maths', 'Maths'], ['science', 'Science'], ['reading', 'Reading'], ['book', 'My jotter'], ['teacher', 'Teacher']].map(([h, t]) => '<a class="nav" href="#' + h + '"' + (cur === h || (h === 'teacher' && cur === 'tbook') ? ' aria-current="page"' : '') + '>' + t + '</a>').join('') + (k ? '<span class="xp" title="' + esc(syncNote) + '">' + k.xp.toLocaleString('en-GB') + ' XP</span>' : '');
+  const cur = sess ? '' : view, on = h => cur === h || (h === 'teacher' && cur === 'tbook') ? ' aria-current="page"' : '';
+  document.body.classList.toggle('insess', !!sess); document.body.classList.toggle('setup', !!setup || (!!k && !k.intro && view !== 'teacher'));
+  $('#tabs').innerHTML = setup ? '' : [['home', 'Today', HOME_SVG], ['maths', 'Maths', ICON.maths], ['science', 'Science', ICON.science], ['reading', 'Reading', ICON.reading], ['book', 'Jotter', BOOK_SVG]].map(([h, t, ic]) => '<a class="tb" href="#' + h + '"' + on(h) + '>' + ic + '<span>' + t + '</span>' + (h === 'book' && k && (k.fb || []).some(f => !f.seen) ? '<i class="nb" title="New feedback"></i>' : '') + '</a>').join('');
+  $('#tlink').innerHTML = setup ? '' : '<a class="btn small ghost" href="#teacher"' + on('teacher') + '>Teacher</a>';
+  $('#navs').innerHTML = setup ? '' : [['home', 'Today'], ['maths', 'Maths'], ['science', 'Science'], ['reading', 'Reading'], ['book', 'My jotter'], ['teacher', 'Teacher']].map(([h, t]) => '<a class="nav" href="#' + h + '"' + on(h) + '>' + t + '</a>').join('') + (k ? '<span class="xp" title="' + esc(syncNote) + '">' + k.xp.toLocaleString('en-GB') + ' XP</span>' : '');
 }
 function render() {
   renderTop();
@@ -207,7 +232,7 @@ function sessScroll() {
   const c = sess && sess.cur; if (!c || sess.end) { if (sess && sess.end && lastView !== 'end') { lastView = 'end'; scrollTo(0, 0); } return; }
   const v = (sess.key || '') + ':' + sess.i + ':' + (c.lesson ? 'L' + c.ci : c.done ? 'd' : 'q') + ':' + (sess.kind === 'place' ? sess.n : '');
   if (v === lastView) return; const was = lastView; lastView = v;
-  if (c.done && was.replace(/:d:/, ':q:') === v.replace(/:d:/, ':q:')) { const t = main().querySelector('.fb'); if (t) { const hdr = (document.querySelector('header') || { offsetHeight: 0 }).offsetHeight; const y = t.getBoundingClientRect().top + scrollY - hdr - 12; if (y > scrollY + 10 || t.getBoundingClientRect().top < hdr) scrollTo({ top: Math.max(0, y), behavior: 'smooth' }); } return; }
+  if (c.done && was.replace(/:d:/, ':q:') === v.replace(/:d:/, ':q:')) { const t = main().querySelector('.fb'); if (t) { const bar = main().querySelector('.sbar'), hdr = (document.querySelector('header') || { offsetHeight: 0 }).offsetHeight || (bar ? bar.offsetHeight : 0); const y = t.getBoundingClientRect().top + scrollY - hdr - 12; if (y > scrollY + 10 || t.getBoundingClientRect().top < hdr) scrollTo({ top: Math.max(0, y), behavior: 'smooth' }); } return; }
   scrollTo(0, 0);
 }
 // a gentle "stuck?" if a question is taking much longer than it should, or nothing has been touched for a while
@@ -229,6 +254,8 @@ document.addEventListener('visibilitychange', () => { const c = sess && sess.cur
 window.addEventListener('pagehide', () => keepSess());
 
 /* ---------- views: home ---------- */
+const HOME_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 11l8-7 8 7v8.5a.5.5 0 0 1-.5.5H14.500v-5.500h-5V20H4.500a.5.5 0 0 1-.5-.5z"/></svg>';
+const BOOK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3.500h12a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6zM6 3.500v17M10 8.500h5M10 12.500h5"/></svg>';
 const ICON = {
   maths: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 4v6M3 7h6M15 7h6M4 16l4 4M8 16l-4 4M15 16h6M15 20h6"/></svg>',
   science: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3M7.5 15h9"/></svg>',
@@ -237,50 +264,59 @@ const ICON = {
 function tileHTML(k, subj) {
   const s = SUBJ[subj], placed = !!k.placed[subj], wa = workingAt(k, subj), c = subj === 'reading' ? null : counts(k, subj);
   const read = subj === 'reading' ? Object.keys(k.rd).length : 0, pct = c ? Math.round(c.secure / c.total * 100) : Math.round(Math.min(1, (k.rlevel % 1)) * 100);
-  return '<a class="tile" href="#' + subj + '" style="--c:' + s.v + '"><span class="ti">' + ICON[subj] + '</span>' + (placed ? '' : '<span class="go">Start here</span>') +
+  return '<a class="tile" href="#' + subj + '" style="--c:' + s.v + '"><span class="ti" style="background:' + s.c + '">' + ICON[subj] + '</span>' + (placed ? '' : '<span class="go">Start here</span>') +
     '<span class="tn">' + s.name + '</span><b>' + (placed ? 'Year ' + Math.max(1, wa) : 'Check-up') + '</b><span class="meter"><i style="width:' + (placed ? Math.max(3, pct) : 0) + '%"></i></span><small>' + (placed ? (c ? c.secure + ' of ' + c.total + ' secure' : read + ' read · ' + pct + '% to next level') : 'Finds your level first') + '</small></a>';
 }
-function ring(v, max) { const f = Math.min(1, v / max), r = 34, C = 2 * Math.PI * r; return '<svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="' + r + '" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="10"/><circle cx="42" cy="42" r="' + r + '" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + (C * f).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 42 42)"/></svg>'; }
-function hwRow(k, it, i) {
+function ring(v, max) { const f = Math.min(1, v / max), r = 34, C = 2 * Math.PI * r; return '<svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="' + r + '" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="10"/><circle cx="42" cy="42" r="' + r + '" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="' + (f ? 'round' : 'butt') + '" stroke-dasharray="' + (C * f).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 42 42)"/></svg>'; }
+// rough time: about 45 s a maths question, 30 s a science one, 3 minutes a lesson
+const hwMins = (k, it) => Math.max(2, Math.round((it.skills.length * it.per * (it.subj === 'maths' ? 45 : 30) + (it.drill ? 0 : it.skills.filter(id => SK[id] && needsLesson(k, SK[id])).length * 180)) / 60));
+function hwRow(k, it, i, up) {
   const s = SUBJ[it.subj];
   const pr = it.done ? '' : progOf(k, hwKey(k, it, i));
   const title = it.kind === 'place' ? s.name + ' check-up' : it.kind === 'read' ? (RBY[it.pid] ? RBY[it.pid].title : 'Reading') : it.drill ? 'Maths: speed practice' : s.name + (it.extra ? ' (extra): ' : ': ') + it.skills.map(id => SK[id] ? SK[id].title : id).slice(0, 2).join(', ') + (it.skills.length > 2 ? ' + ' + (it.skills.length - 2) + ' more' : '');
-  const sub = (pr ? pr + ' · ' : '') + (it.kind === 'place' ? 'About 10 minutes · finds your level' : it.kind === 'read' ? (RBY[it.pid] ? RBY[it.pid].genre + ' · ' + mins(RBY[it.pid]) + ' min read + questions' : '') : it.drill ? it.skills.length * it.per + ' quick questions on things you already know' : it.skills.length * it.per + ' questions · ' + it.skills.length + ' skills');
-  return '<div class="row" style="--c:' + s.v + '"><span class="dot"></span><span><b>' + esc(title) + '</b><small>' + sub + '</small></span>' + (it.done ? '<span class="done">Done ✓</span>' : '<button class="btn small sub" style="--sub:' + s.v + '" data-act="hw" data-i="' + i + '">' + (pr ? 'Continue' : 'Start') + '</button>') + '</div>';
+  const sub = (pr ? pr + ' · ' : '') + (it.kind === 'place' ? 'About 10 minutes · finds your level' : it.kind === 'read' ? (RBY[it.pid] ? RBY[it.pid].genre + ' · ' + mins(RBY[it.pid]) + ' min read + questions' : '') : it.drill ? it.skills.length * it.per + ' quick questions on things you already know' : it.skills.length * it.per + ' questions · about ' + hwMins(k, it) + ' min');
+  if (up) {
+    const list = it.kind === 'practice' && !it.drill ? '<ul class="uplist">' + it.skills.filter(id => SK[id]).map(id => { const m = k.m[id], t = stat(k, SK[id]); return '<li><span>' + esc(SK[id].title) + '</span><small>' + (needsLesson(k, SK[id]) ? 'Lesson first' : t === 'secure' ? 'Quick review' : m && m.n ? 'Practice' : 'Try it') + '</small></li>'; }).join('') + '</ul>' : '';
+    return '<div class="up row" style="--fill:' + s.c + '">' + (it.kind === 'read' && RBY[it.pid] ? ART.cover(RBY[it.pid]) : ART.subject(it.subj)) + '<p class="upk">' + (pr ? 'Carry on' : 'Next up') + '</p><h2' + (it.kind === 'practice' && !it.drill || title.length < 17 ? '' : ' class="lg"') + '>' + esc(it.kind === 'practice' && !it.drill ? s.name + (it.extra ? ' (extra)' : '') : title) + '</h2><p class="upt">' + (pr ? pr : it.kind === 'practice' && !it.drill ? it.skills.length * it.per + ' questions · about ' + hwMins(k, it) + ' min' : sub) + '</p><button class="btn upgo" data-act="hw" data-i="' + i + '">' + (pr ? 'Continue' : 'Start') + '</button>' + list + '</div>';
+  }
+  return '<div class="row" style="--c:' + s.v + '"><span class="dot"></span><span><b>' + esc(title) + '</b><small>' + sub + '</small></span>' + (it.done ? '<span class="done">Done ✓</span>' : '<button class="btn small sub" style="--sub:' + s.v + ';--fill:' + s.c + '" data-act="hw" data-i="' + i + '">' + (pr ? 'Continue' : 'Start') + '</button>') + '</div>';
 }
 const ordFor = q => q && q.choices ? shuffle(q.choices.map((_, i) => i)) : [];
 const words = p => p.sections.join(' ').split(/\s+/).length, mins = p => Math.max(1, Math.round(words(p) / 160));
 function vHome(k) {
   const hw = buildHW(k), wx = weekXP(k), st = streakNow(k), left = hw.items.filter(i => !i.done).length;
-  const weakList = [...skillsOf('maths'), ...SCI].filter(s => stat(k, s) === 'weak').slice(0, 5);
+  const weakList = weakFirst(k, [...MATHS, ...SCI]).slice(0, 4);
   const marks = Object.entries(k.rd).filter(([, r]) => r.mark && !r.mark.seen).slice(0, 2), fbNew = (k.fb || []).filter(f => !f.seen);
   const focusR = weakestReading(k);
-  return '<section class="band hero"><div class="wrap"><div class="deskhead"><div><h1>Hi ' + esc(k.name) + '</h1><p>' + (left ? left + ' homework task' + (left > 1 ? 's' : '') + ' left today' : 'Homework done for today — nice work.') + (st ? ' · ' + st + '-day streak' : '') + '</p></div>' +
-    '<div class="ring">' + ring(wx, k.set.target) + '<div><b>' + wx + '</b><small>of ' + k.set.target + ' XP this week</small></div></div></div>' +
-    '<div class="tiles">' + tileHTML(k, 'maths') + tileHTML(k, 'science') + tileHTML(k, 'reading') + '</div>' +
-    '</div></section>' +
-    '<section class="band"><div class="wrap cols"><div><div class="panel"><div class="ph"><h2>Today’s homework</h2><small>' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</small></div>' + hw.items.map((it, i) => hwRow(k, it, i)).join('') + '</div></div>' +
-    '<div>' + (fbNew.length ? '<div class="panel fbp"><div class="ph"><h3>Feedback from ' + esc(fbNew[0].by || S.teacher || 'your teacher') + '</h3><small>on your jotter</small></div>' + fbNew.slice(0, 3).map(f => '<p class="teach">' + esc(f.msg) + '</p>').join('') + '<button class="btn small sub" data-act="myjotter" data-f="fb">See it in my jotter</button></div>' : '') + (marks.length ? '<div class="panel"><div class="ph"><h3>From ' + esc(S.teacher || 'your teacher') + '</h3></div>' + marks.map(([pid, r]) => '<p><b>' + esc(RBY[pid] ? RBY[pid].title : '') + '</b> ' + '★'.repeat(r.mark.stars || 0) + '</p><p class="teach">' + esc(r.mark.comment || 'Well done!') + '</p>').join('') + '<button class="btn small ghost" data-act="seenmarks">Got it</button></div>' : '') +
-    '<div class="panel"><div class="ph"><h3>Fix-it list</h3><small>tap to practise</small></div>' + (weakList.length ? weakList.map(s => '<div class="row" style="--c:' + SUBJ[s.subj].v + '"><span class="dot"></span><span><b>' + esc(s.title) + '</b><small>' + SUBJ[s.subj].name + ' · Year ' + s.year + ' · ' + (k.m[s.id] ? k.m[s.id].c + ' of ' + k.m[s.id].n + ' right' : '') + '</small></span><button class="btn small ghost" data-act="skill" data-id="' + s.id + '">Fix</button></div>').join('') : '<p class="empty">Nothing flagged yet. Skills you find tricky will show up here.</p>') +
-    (focusR ? '<p class="note" style="margin-top:12px"><b>Reading focus: ' + RSK[focusR] + '.</b> ' + RTIP[focusR] + '</p>' : '') + '</div></div></div></section>';
+  const nx = hw.items.findIndex(i => !i.done), rest = hw.items.map((it, i) => i === nx ? '' : hwRow(k, it, i)).join('');
+  const notes = (fbNew.length ? '<div class="panel fbp"><div class="ph"><h3>Feedback from ' + esc(fbNew[0].by || S.teacher || 'your teacher') + '</h3><small>on your jotter</small></div>' + fbNew.slice(0, 3).map(f => '<p class="teach">' + esc(f.msg) + '</p>').join('') + '<button class="btn small sub" data-act="myjotter" data-f="fb">See it in my jotter</button></div>' : '') + (marks.length ? '<div class="panel"><div class="ph"><h3>From ' + esc(S.teacher || 'your teacher') + '</h3></div>' + marks.map(([pid, r]) => '<p><b>' + esc(RBY[pid] ? RBY[pid].title : '') + '</b> ' + '★'.repeat(r.mark.stars || 0) + '</p><p class="teach">' + esc(r.mark.comment || 'Well done!') + '</p>').join('') + '<button class="btn small ghost" data-act="seenmarks">Got it</button></div>' : '');
+  return '<div class="hm"><section class="band hero"><div class="wrap"><div class="deskhead"><div><h1>Hi ' + esc(k.name) + '</h1><p>' + (left ? left + ' homework task' + (left > 1 ? 's' : '') + ' left today' : 'Homework done for today. Nice work.') + (st ? ' · ' + st + '-day streak' : '') + '</p></div>' +
+    '<div class="ring">' + ring(wx, k.set.target) + '<div><b>' + wx + '</b><small>of ' + k.set.target + ' XP this week</small></div></div></div></div></section>' +
+    '<section class="band hmain"><div class="wrap cols"><div>' + notes +
+    (nx >= 0 ? hwRow(k, hw.items[nx], nx, true) : '<div class="up fin" style="--fill:var(--okf)"><span class="upd">' + tick + '</span><h2>All done for today</h2><p class="upt">Want a bit more? Pick a subject below, or fix something from your list.</p><button class="btn upgo" data-act="hwsub" data-subj="maths">Do some extra maths</button></div>') +
+    (rest ? '<div class="panel"><div class="ph"><h3>' + (nx >= 0 ? 'Also today' : 'Today’s homework') + '</h3><small>' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + '</small></div>' + rest + '</div>' : '') + '</div>' +
+    '<div><div class="panel"><div class="ph"><h3>Fix-it list</h3><small>weakest first</small></div>' + (weakList.length ? weakList.map(s => '<div class="row" style="--c:' + SUBJ[s.subj].v + '"><span class="dot"></span><span><b>' + esc(s.title) + '</b><small>' + SUBJ[s.subj].name + ' · Year ' + s.year + (k.m[s.id] ? ' · ' + k.m[s.id].c + ' of ' + k.m[s.id].n + ' right' : '') + '</small></span><button class="btn small ghost" data-act="skill" data-id="' + s.id + '">Fix</button></div>').join('') : '<p class="empty">Nothing flagged yet. Skills you find tricky will show up here.</p>') +
+    (focusR ? '<p class="note" style="margin-top:12px"><b>Reading focus: ' + RSK[focusR] + '.</b> ' + RTIP[focusR] + '</p>' : '') + '</div></div></div></section>' +
+    '<section class="band htiles"><div class="wrap"><h2 class="hth">Your subjects</h2><div class="tiles">' + tileHTML(k, 'maths') + tileHTML(k, 'science') + tileHTML(k, 'reading') + '</div></div></section></div>';
 }
 function weakestReading(k) { let w = null, lo = 1; Object.entries(k.rs).forEach(([s, v]) => { if (v.n >= 3 && v.c / v.n < lo && v.c / v.n < .75) { lo = v.c / v.n; w = s; } }); return w; }
 
 /* ---------- views: subject (maths / science) ---------- */
 function skillMap(k, subj) {
   const list = skillsOf(subj), years = [...new Set(list.map(s => s.year))].sort((a, b) => b - a);
-  const row = y => { const ys = list.filter(s => s.year === y && tierOK(k, s)); if (!ys.length) return ''; return '<div class="yrow"><div class="ylab">Year ' + y + '<small>' + (y >= 10 ? 'GCSE' : y >= 7 ? 'KS3' : y >= 3 ? 'KS2' : 'KS1') + '</small></div><div class="pills">' + ys.map(s => '<button class="pill st-' + stat(k, s) + '" data-act="skill" data-id="' + s.id + '" title="' + esc(s.strand) + '"><i></i>' + esc(s.title) + (s.calc && s.calc !== 'no' ? '<span class="pc" title="Calculator allowed">' + CALC_SVG + '</span>' : '') + (s.tier ? '<small>' + (s.tier === 'H' ? 'Higher' : 'F/H') + '</small>' : '') + '</button>').join('') + '</div></div>'; };
-  const upper = years.filter(y => y >= 7).sort((a, b) => a - b).map(row).join(''), lower = years.filter(y => y < 7).map(row).join('');
-  const openLow = k.year < 7 || workingAt(k, subj) < 7;
-  return '<div class="legend"><span class="st-secure"><i></i>Secure</span><span class="st-learning"><i></i>Learning</span><span class="st-weak"><i></i>Needs work</span>' + (subj === 'maths' ? '<span class="st-slow"><i></i>Right but slow</span>' : '') + '<span class="st-likely"><i></i>Probably known (from check-up)</span><span class="st-new"><i></i>Not started</span>' + (subj === 'maths' ? '<span><span class="pc">' + CALC_SVG + '</span>Calculator allowed (all others: no calculator)</span>' : '') + '</div>' +
-    (openLow ? lower + upper : upper + '<details class="fold"><summary>Years 1–6: foundations (for filling gaps)</summary>' + lower + '</details>');
+  const wa = Math.max(1, workingAt(k, subj)), from = Math.min(7, wa);
+  const row = y => { const ys = list.filter(s => s.year === y && tierOK(k, s)); if (!ys.length) return ''; const c = { secure: 0, weak: 0, likely: 0 }; ys.forEach(s => { const t = stat(k, s); if (c[t] != null) c[t]++; });
+    return '<details class="yrow"' + (y === wa || y === wa + 1 ? ' open' : '') + '><summary><b>Year ' + y + '</b><small>' + (y >= 10 ? 'GCSE' : y >= 7 ? 'KS3' : y >= 3 ? 'KS2' : 'KS1') + '</small><span class="ysum">' + (c.weak ? '<em>' + c.weak + ' to fix</em>' : '') + (c.secure === ys.length ? 'All secure ✓' : c.secure ? c.secure + ' of ' + ys.length + ' secure' : c.likely === ys.length ? 'Probably known' : ys.length + (subj === 'maths' ? ' skills' : ' topics')) + '</span></summary><div class="pills">' + ys.map(s => '<button class="pill st-' + stat(k, s) + '" data-act="skill" data-id="' + s.id + '" title="' + esc(s.strand) + '"><i></i>' + esc(s.title) + (s.calc && s.calc !== 'no' ? '<span class="pc" title="Calculator allowed">' + CALC_SVG + '</span>' : '') + (s.tier ? '<small>' + (s.tier === 'H' ? 'Higher' : 'F/H') + '</small>' : '') + '</button>').join('') + '</div></details>'; };
+  const up = years.slice().sort((a, b) => a - b), upper = up.filter(y => y >= from).map(row).join(''), lower = up.filter(y => y < from).map(row).join('');
+  return '<div class="legend"><span class="st-secure"><i></i>Secure</span><span class="st-learning"><i></i>Learning</span><span class="st-weak"><i></i>Needs work</span>' + (subj === 'maths' ? '<span class="st-slow"><i></i>Right but slow</span>' : '') + '<span class="st-likely"><i></i>Probably known</span><span class="st-new"><i></i>Not started</span>' + (subj === 'maths' ? '<span><span class="pc">' + CALC_SVG + '</span>Calculator</span>' : '') + '</div>' + upper +
+    (lower ? '<details class="fold"><summary>Earlier years (for filling gaps)</summary>' + lower + '</details>' : '');
 }
 function vSubject(k, subj) {
   const s = SUBJ[subj], pl = k.placed[subj], c = counts(k, subj), wa = workingAt(k, subj);
   const strandBars = pl ? '<div class="bars" style="margin-top:6px">' + s.strands.filter(st => skillsOf(subj).some(x => x.strand === st)).map(st => { const list = skillsOf(subj).filter(x => x.strand === st && tierOK(k, x)), sec = list.filter(x => pOf(k, x) >= .6).length; return '<div class="bar" style="--c:' + s.v + '"><span>' + st + '</span><span class="tr"><i style="width:' + Math.round(sec / list.length * 100) + '%"></i></span><span>' + sec + '/' + list.length + '</span></div>'; }).join('') + '</div>' : '';
-  return '<section class="cover band" style="--c:' + s.v + '"><div class="wrap"><div><h1>' + s.name + '</h1><p>' + (pl ? 'Working at about Year ' + Math.max(1, wa) + (k.year >= 10 && subj === 'maths' ? ' · ' + (k.set.tier === 'H' ? 'Higher' : 'Foundation') + ' tier' : '') : 'Start with a quick check-up so Jotter knows where you are.') + '</p>' +
+  return '<section class="cover band" style="--fill:' + s.c + '">' + ART.subject(subj) + '<div class="wrap"><div><h1>' + s.name + '</h1><p>' + (pl ? 'Working at about Year ' + Math.max(1, wa) + (k.year >= 10 && subj === 'maths' ? ' · ' + (k.set.tier === 'H' ? 'Higher' : 'Foundation') + ' tier' : '') : 'Start with a quick check-up so Jotter knows where you are.') + '</p>' +
     '<div class="acts">' + (pl ? '<button class="btn" data-act="hwsub" data-subj="' + subj + '">Do today’s ' + s.name.toLowerCase() + '</button><button class="btn ghost" data-act="place" data-subj="' + subj + '">Retake check-up</button>' : '<button class="btn" data-act="place" data-subj="' + subj + '">Start the check-up</button>') + '</div></div>' +
-    '<div class="stats"><div><b>' + c.secure + '</b><span>skills secure</span></div><div><b>' + c.weak + '</b><span>need work</span></div><div><b>' + c.total + '</b><span>' + (subj === 'maths' ? 'skills' : 'topics') + ' in total</span></div></div></div></section>' +
+    '<div class="stats"><div><b>' + c.secure + '</b><span>' + (subj === 'maths' ? 'skills' : 'topics') + ' secure</span></div><div><b>' + c.weak + '</b><span>need work</span></div><div><b>' + c.total + '</b><span>' + (subj === 'maths' ? 'skills' : 'topics') + ' in total</span></div></div></div></section>' +
     '<section class="band"><div class="wrap cols"><div class="panel"><div class="ph"><h2>Your ' + (subj === 'maths' ? 'skill' : 'topic') + ' map</h2><small>Tap any ' + (subj === 'maths' ? 'skill' : 'topic') + ' to learn and practise it</small></div>' + skillMap(k, subj) + '</div>' +
     '<div>' + (pl ? '<div class="panel"><h3>Strands</h3><p class="mute" style="font-size:14px">Share of each strand you know well.</p>' + strandBars + '</div>' : '') + '<div class="panel"><h3>How it works</h3><p style="font-size:15px">Each question is marked straight away. Get one wrong and you see a worked answer, then try a similar one. Jotter tracks what you know and builds tomorrow’s homework from it.</p>' + (subj === 'maths' ? (onScreen(k) ? '<p style="font-size:15px">Tap <b>Working space</b> to write your steps: type them one step per line (Jotter checks each line for slips) or draw them. Longer questions open it for you. Every question has a code like <b>B4</b> and is kept in <a href="#book">My jotter</a>. Sometimes a <b>jotter check</b> asks you to look back for an earlier answer.</p>' : '<p style="font-size:15px">Write your working in your exercise book. Every question has a code like <b>B4</b>. Sometimes a <b>jotter check</b> asks for an earlier answer.</p>') + '<p style="font-size:15px">Each question also says whether you can use a calculator: ' + calcYes() + ' or ' + calcNo() + '.</p>' : '') + '</div></div></div></section>';
 }
@@ -289,24 +325,38 @@ function vSubject(k, subj) {
 function vReading(k) {
   const pl = k.placed.reading, L = Math.floor(k.rlevel), next = pl ? nextPassage(k) : null;
   const lv = [...new Set(READ.map(p => p.level))].sort((a, b) => Math.abs(a - L) - Math.abs(b - L) || a - b);
-  const gcol = { Fiction: 'var(--eng)', 'Non-fiction': 'var(--maths)', Poetry: 'var(--gold)' };
-  const shelf = l => '<div class="panel"><div class="ph"><h3>Level ' + l + (l === L ? ' · your level' : '') + '</h3><small>Year ' + l + (l >= 10 ? ' (GCSE)' : '') + '</small></div><div class="shelf">' + READ.filter(p => p.level === l).map(p => { const r = k.rd[p.id]; return '<button class="bk" style="--g:' + gcol[p.genre] + '" data-act="read" data-id="' + p.id + '">' + (r ? '<span class="sc">' + r.score + '/' + r.total + '</span>' : '') + '<b>' + esc(p.title) + '</b><span class="bl">' + esc(p.blurb) + '</span><span class="mt"><span>' + p.genre + '</span><span>' + words(p) + ' words</span>' + (r && r.text ? '<span>written ✓</span>' : '') + '</span></button>'; }).join('') + '</div></div>';
+  const shelf = l => '<div class="panel"><div class="ph"><h3>Level ' + l + (l === L && pl ? ' · your level' : '') + '</h3><small>Year ' + l + (l >= 10 ? ' (GCSE)' : '') + '</small></div><div class="shelf">' + READ.filter(p => p.level === l).map(p => { const r = k.rd[p.id]; return '<button class="bk" data-act="read" data-id="' + p.id + '"><span class="bkc">' + ART.cover(p) + '</span>' + (r ? '<span class="sc">' + r.score + '/' + r.total + '</span>' : '') + '<b>' + esc(p.title) + '</b><span class="bl">' + esc(p.blurb) + '</span><span class="mt"><span>' + p.genre + '</span><span>' + words(p) + ' words</span>' + (r && r.text ? '<span>written ✓</span>' : '') + '</span></button>'; }).join('') + '</div></div>';
   const rs = Object.entries(RSK).filter(([s]) => k.rs[s] && k.rs[s].n).map(([s, n]) => '<div class="bar" style="--c:var(--eng)"><span>' + n + '</span><span class="tr"><i style="width:' + Math.round(k.rs[s].c / k.rs[s].n * 100) + '%"></i></span><span>' + Math.round(k.rs[s].c / k.rs[s].n * 100) + '%</span></div>').join('');
-  return '<section class="cover band" style="--c:var(--eng)"><div class="wrap"><div><h1>Reading &amp; writing</h1><p>' + (pl ? 'Reading level: Year ' + L + ' · ' + Object.keys(k.rd).length + ' of ' + READ.length + ' pieces read' : 'A short check-up finds the right books for you.') + '</p><div class="acts">' + (pl ? (next ? '<button class="btn" data-act="read" data-id="' + next.id + '">Read next: ' + esc(next.title) + '</button>' : '') + '<button class="btn ghost" data-act="place" data-subj="reading">Retake check-up</button>' : '<button class="btn" data-act="place" data-subj="reading">Start the check-up</button>') + '</div></div>' +
-    '<div class="stats"><div><b>' + L + '</b><span>reading level</span></div><div><b>' + Object.values(k.rd).filter(r => r.text).length + '</b><span>pieces written</span></div></div></div></section>' +
+  return '<section class="cover band" style="--fill:var(--ce)">' + ART.subject('reading') + '<div class="wrap"><div><h1>Reading &amp; writing</h1><p>' + (pl ? 'Reading level: Year ' + L + ' · ' + Object.keys(k.rd).length + ' of ' + READ.length + ' pieces read' : 'A short check-up finds the right books for you.') + '</p><div class="acts">' + (pl ? (next ? '<button class="btn" data-act="read" data-id="' + next.id + '">Read next: ' + esc(next.title) + '</button>' : '') + '<button class="btn ghost" data-act="place" data-subj="reading">Retake check-up</button>' : '<button class="btn" data-act="place" data-subj="reading">Start the check-up</button>') + '</div></div>' +
+    '<div class="stats"><div><b>' + (pl ? L : '?') + '</b><span>reading level</span></div><div><b>' + Object.values(k.rd).filter(r => r.text).length + '</b><span>pieces written</span></div></div></div></section>' +
     '<section class="band"><div class="wrap cols"><div>' + lv.slice(0, 3).map(shelf).join('') + '<details class="fold"><summary>More levels</summary>' + lv.slice(3).sort((a, b) => b - a).map(shelf).join('') + '</details></div>' +
     '<div><div class="panel"><h3>Reading skills</h3>' + (rs ? '<div class="bars" style="margin-top:10px">' + rs + '</div>' : '<p class="empty">Your accuracy on each kind of question will show here.</p>') + '</div><div class="panel"><h3>How reading works</h3><p style="font-size:15px">Read one part at a time. After each part, the text hides and a quick question checks you read it carefully. Then answer questions with the text beside you, and finish with a piece of writing your teacher can mark.</p></div></div></div></section>';
 }
 
 /* ---------- views: teacher ---------- */
 let tKid = null, tUnlocked = false, planOut = {};
+// the few things worth sitting down together over: what's weak, what they actually wrote, and the idea to get across
+function teachNext(k) {
+  const pool = [...MATHS, ...SCI].filter(s => tierOK(k, s)), list = weakFirst(k, pool).slice(0, 3); if (!list.length) return '';
+  const book = bookOf(k.id), inHw = new Set(k.hw && k.hw.date === today() ? k.hw.items.filter(i => i.skills && !i.done).flatMap(i => i.skills) : []);
+  return '<div class="panel tnext"><div class="ph"><h2>Teach this next</h2><small>worked out from their answers</small></div>' + list.map((s, i) => {
+    const m = k.m[s.id] || { c: 0, n: 0 }, leans = pool.filter(x => PRE[x.id] === s.id && shaky(k, x)).map(x => x.title.toLowerCase());
+    const said = (k.stuck || []).find(x => x.id === s.id && x.note), wr = book.filter(p => p.sk === s.id && !p.ok).slice(-3).reverse(), tried = wr.filter(p => p.a !== '—').slice(0, 2), blank = wr.filter(p => p.a === '—').length;
+    const ls = (k.lessons || []).find(x => x.id === s.id);
+    return '<div class="tn" style="--c:' + SUBJ[s.subj].c + '"><b class="tnn">' + (i + 1) + '</b><div><h3>' + esc(s.title) + '</h3><p class="mute">' + SUBJ[s.subj].name + ' · Year ' + s.year + ' · ' + m.c + ' of ' + m.n + ' right' + (ls ? ' · did the lesson ' + ago(ls.t) : ' · hasn’t done the lesson yet') + (inHw.has(s.id) ? ' · in today’s homework' : '') + '</p>' +
+      (said ? '<p class="teach">“' + esc(said.note) + '”</p>' : '') +
+      (tried.length ? '<ul class="tw">' + tried.map(p => '<li><span>' + plain(p.q).split('\n')[0].slice(0, 90) + '</span><span>wrote <b>' + fmtAns(p.ty, p.a) + '</b>, answer is <b>' + p.r + '</b></span></li>').join('') + '</ul>' : blank ? '<p class="mute">Didn’t give an answer the last ' + (blank > 1 ? blank + ' times' : 'time') + ', so start from the beginning.</p>' : '') +
+      (leans.length ? '<p class="mute">Also holding back ' + esc(leans.slice(0, 2).join(' and ')) + '.</p>' : '') +
+      '<p><b>The idea to get across:</b> ' + (s.subj === 'maths' ? s.learn[0] : esc(s.learn[0])) + '</p><button class="btn small sub" style="--sub:' + SUBJ[s.subj].v + ';--fill:' + SUBJ[s.subj].c + '" data-act="lesson" data-id="' + s.id + '">Do the lesson together</button></div></div>';
+  }).join('') + '</div>';
+}
 function vTeacher() {
   if (S.pin && !tUnlocked) return '<section class="band"><div class="wrap" style="max-width:420px"><h2>Teacher view</h2><p class="mute">Enter the 4-digit PIN.</p><form data-form="pin" class="flex"><input class="inp" id="pin" inputmode="numeric" maxlength="4" autocomplete="off" style="max-width:160px"><button class="btn">Open</button></form></div></section>';
   const k = S.kids.find(x => x.id === tKid) || kid(); tKid = k ? k.id : null;
-  const tabs = '<div class="tabs">' + S.kids.map((x, i) => '<button class="chip" data-act="tkid" data-id="' + x.id + '" aria-pressed="' + (k && x.id === k.id) + '"><i style="background:' + KIDCOL[i % KIDCOL.length] + '">' + esc(x.name[0]).toUpperCase() + '</i>' + esc(x.name) + ' · Y' + x.year + '</button>').join('') + '<button class="btn small" data-act="addkid">+ Add learner</button></div>';
+  const tabs = '<div class="tabs">' + S.kids.map((x, i) => '<button class="chip" data-act="tkid" data-id="' + x.id + '" aria-pressed="' + (k && x.id === k.id) + '"><i style="background:' + KIDCOL[i % KIDCOL.length] + '">' + esc(x.name[0]).toUpperCase() + '</i>' + esc(x.name) + ' · Y' + x.year + '</button>').join('') + '<button class="btn small add" data-act="addkid">+ Add learner</button></div>';
   if (!k) return '<section class="band"><div class="wrap">' + tabs + '</div></section>';
   const weeks = [7, 6, 5, 4, 3, 2, 1, 0].map(o => ({ o, v: weekXP(k, o) })), wmax = Math.max(k.set.target, ...weeks.map(w => w.v));
-  const weak = [...MATHS, ...SCI].filter(s => stat(k, s) === 'weak').sort((a, b) => pOf(k, a) - pOf(k, b));
+  const tnx = teachNext(k), top3 = weakFirst(k, [...MATHS, ...SCI].filter(s => tierOK(k, s))).slice(0, 3), weak = [...MATHS, ...SCI].filter(s => stat(k, s) === 'weak' && !top3.includes(s)).sort((a, b) => (k.m[b.id].n - k.m[b.id].c) - (k.m[a.id].n - k.m[a.id].c));
   const mis = Object.entries(k.mis).sort((a, b) => b[1].n - a[1].n).slice(0, 6);
   const toMark = Object.entries(k.rd).filter(([, r]) => r.text);
   const t0 = new Date(weekStart(0) + 'T00:00').getTime(), tm = { maths: 0, science: 0, reading: 0 }, qn = { maths: [0, 0], science: [0, 0] };
@@ -315,12 +365,12 @@ function vTeacher() {
   const slow = MATHS.filter(x => tierOK(k, x) && stat(k, x) === 'slow');
   const stuck = (k.stuck || []).slice(0, 8), fbm = fbFor(k), wrongPages = bookOf(k.id).filter(p => !p.ok && !p.pl).slice(-3).reverse(); pullBook(k);
   const plTime = ['maths', 'science'].filter(x => k.placed[x] && k.placed[x].secs).map(x => SUBJ[x].name + ' check-up took ' + Math.max(1, Math.round(k.placed[x].secs / 60)) + ' min' + (k.placed[x].skipped ? ' (' + k.placed[x].skipped + ' “not learnt yet”)' : '')).join(' · ');
-  const sc = subj => { const pl = k.placed[subj]; if (subj === 'reading') return '<div class="sc3" style="--c:' + SUBJ.reading.c + '"><span>Reading</span><b>' + (pl ? 'Year ' + Math.floor(k.rlevel) : '—') + '</b><span>' + Object.keys(k.rd).length + (Object.keys(k.rd).length === 1 ? ' piece' : ' pieces') + ' read</span></div>'; const c = counts(k, subj); return '<div class="sc3" style="--c:' + SUBJ[subj].c + '"><span>' + SUBJ[subj].name + '</span><b>' + (pl ? 'Year ' + Math.max(1, workingAt(k, subj)) : '—') + '</b><span>' + c.secure + ' secure · ' + c.weak + ' need work</span></div>'; };
+  const sc = subj => { const pl = k.placed[subj]; if (subj === 'reading') return '<div class="sc3"><span class="ti" style="background:' + SUBJ.reading.c + '">' + ICON.reading + '</span><span>Reading</span><b>' + (pl ? 'Year ' + Math.floor(k.rlevel) : '—') + '</b><span>' + Object.keys(k.rd).length + (Object.keys(k.rd).length === 1 ? ' piece' : ' pieces') + ' read</span></div>'; const c = counts(k, subj); return '<div class="sc3"><span class="ti" style="background:' + SUBJ[subj].c + '">' + ICON[subj] + '</span><span>' + SUBJ[subj].name + '</span><b>' + (pl ? 'Year ' + Math.max(1, workingAt(k, subj)) : '—') + '</b><span>' + c.secure + ' secure · ' + c.weak + ' need work</span></div>'; };
   return '<section class="band"><div class="wrap">' + tabs + '<div class="ph"><h1>' + esc(k.name) + '</h1><span class="mute">Year ' + k.year + ' · last active ' + ago(lastActive(k)) + ' · ' + streakNow(k) + '-day streak · ' + esc(syncNote) + '</span></div>' +
     '<div class="grid3">' + sc('maths') + sc('science') + sc('reading') + '</div></div></section>' +
     '<section class="band" style="padding-top:0"><div class="wrap cols"><div>' +
-    '<div class="panel"><div class="ph"><h3>Needs attention</h3><small>skills answered wrongly more than once</small></div>' + (weak.length ? weak.slice(0, 10).map(s => '<div class="row" style="--c:' + SUBJ[s.subj].v + '"><span class="dot"></span><span><b>' + esc(s.title) + '</b><small>' + SUBJ[s.subj].name + ' · Year ' + s.year + ' · ' + k.m[s.id].c + '/' + k.m[s.id].n + ' right</small></span><span class="mute" style="font-size:13px">' + ago(k.m[s.id].last) + '</span></div>').join('') : '<p class="empty">Nothing yet — weak spots appear after a few questions.</p>') + '</div>' +
-    '<div class="panel"><div class="ph"><h3>Stuck on</h3><small>what they said when they asked for the answer</small></div>' + (stuck.length ? stuck.map(x => '<div class="row" style="--c:' + SUBJ[x.subj].v + '"><span class="dot"></span><span><b>' + esc(SK[x.id] ? SK[x.id].title : x.id) + ' · ' + esc(WHY_ALL[x.reason] || x.reason) + '</b><small>' + esc(x.q) + '</small>' + (x.note ? '<span class="teach" style="font-size:20px">“' + esc(x.note) + '”</span>' : '') + '</span><span class="mute" style="font-size:13px">' + ago(x.t) + '</span></div>').join('') : '<p class="empty">When they’re stuck after a hint and a worked example, they tell you why. It shows up here.</p>') + '</div>' +
+    '' + tnx + '<div class="panel"><div class="ph"><h3>' + (tnx ? 'Also needs work' : 'Needs attention') + '</h3><small>skills answered wrongly more than once</small></div>' + (weak.length ? weak.slice(0, 10).map(s => '<div class="row" style="--c:' + SUBJ[s.subj].v + '"><span class="dot"></span><span><b>' + esc(s.title) + '</b><small>' + SUBJ[s.subj].name + ' · Year ' + s.year + ' · ' + k.m[s.id].c + '/' + k.m[s.id].n + ' right</small></span><span class="mute" style="font-size:13px">' + ago(k.m[s.id].last) + '</span></div>').join('') : '<p class="empty">' + (tnx ? 'Nothing else for now.' : 'Nothing yet. Weak spots appear after a few questions.') + '</p>') + '</div>' +
+    '<div class="panel"><div class="ph"><h3>Stuck on</h3><small>what they said when they asked for the answer</small></div>' + (stuck.length ? stuck.map(x => '<div class="row" style="--c:' + SUBJ[x.subj].v + '"><span class="dot"></span><span><b>' + esc(SK[x.id] ? SK[x.id].title : x.id) + ' · ' + esc(WHY_ALL[x.reason] || x.reason) + '</b><small>' + esc(x.q) + '</small>' + (x.note ? '<span class="teach">“' + esc(x.note) + '”</span>' : '') + '</span><span class="mute" style="font-size:13px">' + ago(x.t) + '</span></div>').join('') : '<p class="empty">When they’re stuck after a hint and a worked example, they tell you why. It shows up here.</p>') + '</div>' +
     '<div class="panel"><div class="ph"><h3>Right but slow</h3><small>knows it, needs it to be quicker</small></div>' + (slow.length ? slow.map(x => '<div class="row" style="--c:var(--slow)"><span class="dot"></span><span><b>' + esc(x.title) + '</b><small>Year ' + x.year + ' · usually ' + Math.round(median(k.m[x.id].ts)) + ' s a question · aim for under ' + Math.round(target(x)) + ' s</small></span><button class="btn small ghost" data-act="skill" data-id="' + x.id + '">Practise</button></div>').join('') + '<p class="mute" style="font-size:13px;margin-top:8px">These go into a short “speed practice” in their homework.</p>' : '<p class="empty">Every question is timed quietly. Skills at or below their school year that they get right but slowly show up here.</p>') + '</div>' +
     '<div class="panel"><div class="ph"><h3>Their jotter</h3><a class="btn small ghost" href="#tbook">Open ' + esc(k.name) + '’s jotter</a></div>' + (wrongPages.length ? '<p class="mute" style="font-size:14px;margin-bottom:10px">Latest wrong answers with their working. Find the slip and send a note: they see it on their Today page.</p><div class="pages one">' + wrongPages.map(p => pageHTML(k, p, true, fbm[p.id])).join('') + '</div>' : '<p class="empty">Every maths question they answer is saved with their working. Wrong answers show up here so you can give feedback.</p>') + '</div>' +
     '<div class="panel"><div class="ph"><h3>Common mistakes spotted</h3></div>' + (mis.length ? mis.map(([t, v]) => '<div class="bar w" style="--c:var(--pen)"><span>' + esc(J.MIS[t] || t) + '</span><span class="tr"><i style="width:' + Math.min(100, v.n * 20) + '%"></i></span><span>' + v.n + '×</span></div>').join('') : '<p class="empty">When an answer matches a known misconception (like adding denominators), it is counted here.</p>') + '</div>' +
@@ -346,18 +396,15 @@ function markCard(k, pid, r) {
     '<form data-form="mark" data-pid="' + pid + '" class="flex"><select id="st-' + pid + '" class="inp" style="max-width:120px;font-size:16px;min-height:44px">' + [3, 2, 1].map(n => '<option value="' + n + '"' + (r.mark && r.mark.stars === n ? ' selected' : '') + '>' + '★'.repeat(n) + '</option>').join('') + '</select><input class="inp" id="cm-' + pid + '" placeholder="Comment for ' + esc(k.name) + '" value="' + esc(r.mark ? r.mark.comment : '') + '" style="flex:1;font-size:16px;min-height:44px"><button class="btn small">' + (r.mark ? 'Update' : 'Mark') + '</button></form></div>';
 }
 /* ---------- first run: family setup, then a one-time intro for each learner ---------- */
-const coverBook = (c, subj, r) => '<div class="book" style="--c:' + c + ';--r:' + r + 'deg"><span class="spine"></span><span class="lab"><span><em>Subject</em><b>' + subj + '</b></span><span><em>Name</em><b></b></span><span><em>Level</em><b></b></span></span><span class="foot"><span class="meter"></span></span></div>';
+// a real question, drawn with the app's own parts
+const phoneMock = () => '<div class="phone" aria-hidden="true"><div class="psc"><div class="pbar"><i class="on"></i><i class="on"></i><i class="cur"></i><i></i><i></i></div><p class="pk">Short division</p><p class="pq1">Work out 936 ÷ 4</p><div class="bwrap">' + busHTML(936, 4, { q: ['2', '3', ''], c: ['', '1', '1'], cur: 2, ph: 'q' }) + '</div><p class="ptip"><b>4 into 16.</b> How many 4s fit?</p><div class="pkeys">' + [3, 4, 5].map(n => '<span' + (n === 4 ? ' class="on"' : '') + '>' + n + '</span>').join('') + '</div></div></div>';
 function vSetup() {
   ob = ob || { step: 0, rows: [{ name: '', year: 7 }], teacher: '', pin: '', work: 'screen' };
-  if (ob.step === 0) return '<section class="desk band"><div class="wrap obgrid"><div>' +
-    '<p class="kicker">Maths · Science · Reading · Year 1 to GCSE</p><h1>Homework that knows where each of them is up to</h1>' +
-    '<p class="lede">Jotter gives your brothers and sisters daily homework at the right level, marks it straight away, and shows you what they’re stuck on. It’s free.</p>' +
-    '<div class="acts"><button class="btn" data-act="obgo" data-focus>Set up for my family</button></div><p style="font-size:14px;margin-top:10px">Takes about a minute.</p></div>' +
-    '<div class="books obbooks" aria-hidden="true">' + coverBook('var(--cm)', 'Maths', -3) + coverBook('var(--cs)', 'Science', 2) + coverBook('var(--ce)', 'Reading', -1) + '</div></div></section>' +
-    '<section class="band"><div class="wrap"><h2>How it works</h2><ol class="obsteps">' +
-    '<li><b>1</b><div><h3>A check-up finds their level</h3><p>A short quiz in each subject that gets harder or easier as they answer. It works out which year they’re working at in every topic.</p></div></li>' +
-    '<li><b>2</b><div><h3>Homework every day</h3><p>About 20 minutes: gaps to fix, the next new topic and a little review. Wrong answers get a worked solution and a similar question.</p></div></li>' +
-    '<li><b>3</b><div><h3>You see everything</h3><p>The Teacher page shows who needs help, the mistakes they keep making, and their writing for you to mark.</p></div></li></ol></div></section>';
+  if (ob.step === 0) return '<section class="land"><div class="wrap obgrid"><div class="lcopy"><h1>Homework that knows exactly where they’re up to</h1>' +
+    '<p class="lede">Maths, science and reading for Years 1 to 11. Jotter finds their level, teaches what’s missing, and shows you where they’re stuck.</p>' +
+    '<button class="btn white" data-act="obgo" data-focus>Set up for my family</button><p class="lsm">Free. Takes about a minute.</p></div>' + phoneMock() + '</div></section>' +
+    '<section class="band"><div class="wrap obsteps">' +
+    [['maths', 'It finds their level', 'A short check-up in each subject gets harder or easier as they answer, and works out which year they’re at in every topic.'], ['science', 'It teaches, then tests', 'Short step-by-step lessons on the weak spots, then questions that show exactly where a sum went wrong.'], ['reading', 'You see what to help with', 'The Teacher page lists what to teach next, with the answers they gave and what they said when they got stuck.']].map(([x, h, t]) => '<div class="obs" style="--fill:' + SUBJ[x].c + '"><div class="obart">' + ART.subject(x) + '</div><h3>' + h + '</h3><p>' + t + '</p></div>').join('') + '</div></section>';
   if (ob.step === 1) return '<section class="band"><div class="ob"><p class="obstep">Step 1 of 2</p><h1>Who are you teaching?</h1><p class="lede">Add each of them with the school year they’re in now. Jotter starts there and adjusts after their check-ups.</p>' +
     '<form data-form="ob1"><div class="obrows">' + ob.rows.map((r, i) => '<div class="obrow"><label class="field"><span>First name</span><input class="obn" maxlength="24" autocomplete="off" value="' + esc(r.name) + '"' + (!r.name && i === ob.rows.findIndex(x => !x.name) ? ' data-focus' : '') + '></label><label class="field"><span>School year</span><select class="oby">' + yearOpts(r.year) + '</select></label>' + (ob.rows.length > 1 ? '<button type="button" class="x" data-act="obdel" data-i="' + i + '" aria-label="Remove ' + esc(r.name || 'this row') + '">×</button>' : '<span></span>') + '</div>').join('') + '</div>' +
     '<button type="button" class="btn small ghost" data-act="obadd">+ Add another</button>' +
@@ -366,9 +413,9 @@ function vSetup() {
     '<form data-form="ob2" style="margin-top:22px"><label class="field"><span>What do they call you?</span><input id="obt" maxlength="24" autocomplete="off" placeholder="e.g. Ali" value="' + esc(ob.teacher) + '" data-focus><small>Shown with your marks and comments.</small></label>' +
     '<label class="field"><span>Teacher PIN</span><input id="obp" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4 digits" value="' + esc(ob.pin) + '" style="max-width:180px"><small>Stops them opening the Teacher page and marking their own work.</small></label>' +
     '<fieldset class="field opts"><legend>How will they show their working?</legend>' + [['screen', 'On screen', 'A working space they open on any question (it opens by itself on longer ones). They type their steps with a maths keyboard, or draw. You see it on the Teacher page.'], ['paper', 'In an exercise book', 'Old school. Jotter checks ask for earlier answers to make sure they wrote it down.']].map(([v, t, d]) => '<label class="opt"><input type="radio" name="obw" value="' + v + '"' + (ob.work === v ? ' checked' : '') + '><span><b>' + t + '</b><small>' + d + '</small></span></label>').join('') + '</fieldset>' +
-    '<div class="note" style="margin-top:18px"><b>They’ll also need</b> a calculator for some questions (a scientific one for GCSE). Every maths question shows ' + calcYes() + ' or ' + calcNo() + '.</div>' +
+    '<div class="note" style="margin-top:18px"><b>Calculators:</b> there’s one built in for the questions that allow it, and they can use their own too. Every maths question shows ' + calcYes() + ' or ' + calcNo() + '.</div>' +
     '<div class="under"><button class="btn sub">Finish setup</button><button type="button" class="btn ghost" data-act="obback">Back</button></div></form></div></section>';
-  return '<section class="desk band obfull"><div class="ob"><h1>You’re all set</h1><p class="lede">When it’s their turn, they tap their name at the top of the page. Who’s going first?</p><div class="obpick">' +
+  return '<section class="band obfull"><div class="ob"><h1>You’re all set</h1><p class="lede">When it’s their turn, they tap their name at the top of the page. Who’s going first?</p><div class="obpick">' +
     S.kids.map((x, i) => '<button class="chip" data-act="obfirst" data-id="' + x.id + '"><i style="background:' + KIDCOL[i % KIDCOL.length] + '">' + esc(x.name[0] || '?').toUpperCase() + '</i>' + esc(x.name) + '</button>').join('') +
     '</div><p style="font-size:14px">You can add more learners or change their year any time on the Teacher page.</p></div></section>';
 }
@@ -380,9 +427,9 @@ function obRead() {
 }
 function vIntro(k) {
   const mq = k.year >= 7 ? 16 : 12;
-  return '<section class="desk band"><div class="wrap"><h1>Hi ' + esc(k.name) + '</h1><p class="lede">This is where you’ll do your maths, science and reading homework. Here’s how it works before your first check-up.</p></div></section>' +
+  return '<section class="cover band" style="--fill:var(--cm)">' + ART.subject('maths') + '<div class="wrap"><div><h1>Hi ' + esc(k.name) + '</h1><p class="lede">This is where you’ll do your maths, science and reading homework. Here’s how it works before your first check-up.</p></div></div></section>' +
     '<section class="band"><div class="wrap"><h2>Before you start</h2><div class="intro4">' +
-    (onScreen(k) ? '<div class="panel"><div class="ill"><span class="hand" style="font-size:24px;color:var(--maths)">4x = 20 → x = 5</span></div><h3>Show your working</h3><p>Tap Working space to type your steps (or draw them). Longer questions open it for you. It’s how you spot mistakes.</p></div>' : '<div class="panel"><div class="ill"><span class="code">B3</span><span class="hand" style="font-size:24px;color:var(--maths)">B3&nbsp; 4x = 20, x = 5</span></div><h3>Get your exercise book</h3><p>Work things out on paper. Every question has a code like <b>B3</b>. Write it next to your working.</p></div>') +
+    (onScreen(k) ? '<div class="panel"><div class="ill"><span class="hand" style="font-size:18px;color:var(--maths)">4x = 20 → x = 5</span></div><h3>Show your working</h3><p>Tap Working space to type your steps (or draw them). Longer questions open it for you. It’s how you spot mistakes.</p></div>' : '<div class="panel"><div class="ill"><span class="code">B3</span><span class="hand" style="font-size:18px;color:var(--maths)">B3&nbsp; 4x = 20, x = 5</span></div><h3>Get your exercise book</h3><p>Work things out on paper. Every question has a code like <b>B3</b>. Write it next to your working.</p></div>') +
     '<div class="panel"><div class="ill">' + calcYes() + calcNo() + '</div><h3>Check the calculator badge</h3><p>Every maths question says whether you can use a calculator. If it says <b>No calculator</b>, work it out on paper.</p></div>' +
     '<div class="panel"><div class="ill" style="font-size:14px;font-weight:600;text-align:center">Jotter check<br><span style="font-weight:400">What did you get for <b>B3</b>?</span></div><h3>Jotter checks</h3><p>Now and then you’ll be asked for an earlier answer. ' + (onScreen(k) ? 'Your working is shown, so write it down properly the first time.' : 'Look it up in your book. That’s why the codes matter.') + '</p></div>' +
     '<div class="panel"><div class="ill"><span class="btn small ghost">Hint</span><span aria-hidden="true">→</span><span class="btn small ghost">Example</span></div><h3>Stuck? Try, then get help</h3><p>Have a go first. Then get a hint, then a worked example. Still stuck? Say why and ' + esc(S.teacher || 'your teacher') + ' will help.</p></div>' +
@@ -677,7 +724,7 @@ function startPractice(subj, ids, per, from) {
   if (resumeSess(key)) return;
   let queue = [];
   if (drill) { for (let i = 0; i < per; i++) ids.forEach(id => queue.push({ t: 'q', id })); }
-  else ids.forEach(id => { const sk = SK[id], m = k.m[id]; if (!sk) return; const fresh = !m || !m.seen, parked = m && m.park && !(m.taught > m.park); if (fresh || parked) queue.push({ t: 'lesson', id }); const n = parked ? Math.min(per, 3) : per; for (let i = 0; i < n; i++) queue.push(i === 0 && (fresh || parked) ? { t: 'q', id, lessonTry: true } : { t: 'q', id }); });
+  else ids.forEach(id => { const sk = SK[id], m = k.m[id]; if (!sk) return; const parked = !!(m && m.park && !(m.taught > m.park)), teach = parked || (from != null || ids.length > 1) && needsLesson(k, sk); if (teach) queue.push({ t: 'lesson', id }); const n = parked ? Math.min(per, 3) : per; for (let i = 0; i < n; i++) queue.push(i === 0 && teach ? { t: 'q', id, lessonTry: true } : { t: 'q', id }); });
   sess = { kind: 'practice', key, ids, drill, subj, ink: {}, secs: 0, title: drill ? 'Speed practice' : from != null ? 'Homework' : SK[ids[0]].title, queue, i: -1, xp: 0, right: 0, total: 0, from, letter: LETTERS[(dayNum(today()) + (from != null ? 0 : 7)) % LETTERS.length], n: 0, jots: [], used: {}, before: ids.map(id => [id, stat(k, SK[id])]) };
   next();
 }
@@ -707,6 +754,19 @@ function guessy(c, r, input) {
   if ((!q.type || q.type === 'num') && typeof q.a === 'number' && q.a && !r.trap) { const v = J.parseNum(String(input)); if (isFinite(v)) { const ratio = Math.abs(v / q.a); off = v === 0 || ratio > 20 || ratio < .05; } }
   return fast ? 'fast' : off ? 'off' : '';
 }
+/* Stopped one step early: the number typed is the result just before the last step (e.g. base × height, before halving).
+   Only for skills where that is a real stage of the answer, so a stepping stone like 4 × 5 = 20 is never called "right so far". */
+const EARLY = new Set(['y3-fracof', 'y6-bodmas', 'y6-pctof', 'y6-algebra', 'y6-mean', 'y6-areatri', 'y6-volume', 'y7-solve', 'y7-fdp', 'y7-angles', 'y7-substitute', 'y7-averages', 'y8-pctchange', 'y9-pythag', 'y9-angles', 'y10-proportion', 'y10-similar', 'y11-sinecos', 'y11-arcs', 'y11-functions']);
+const STOPS = new Set(['early', 'trihalf', 'mean', 'pyth-root', 'pctchange', 'fracof']); // slips that are the same thing under another name
+function earlyStop(sk, q, input) {
+  if (!EARLY.has(sk.id) || (q.type && q.type !== 'num') || typeof q.a !== 'number') return null;
+  const st = (q.steps || []).slice(); while (st.length && /^(Check|Or )/.test(st[st.length - 1])) st.pop(); if (st.length < 2) return null; const v = J.parseNum(String(input)); if (!isFinite(v) || Math.abs(v - q.a) < 1e-9) return null;
+  const nums = t => (t.match(/[−-]?\d[\d,]*(?:\.\d+)?/g) || []).map(x => +x.replace(/,/g, '').replace('−', '-')), txt = x => plain(String(x).split('<span class="why">')[0]).trim();
+  if (nums(plain(q.q)).some(x => Math.abs(x) === Math.abs(v))) return null;
+  const prev = txt(st[st.length - 2]), last = txt(st[st.length - 1]), eq = prev.split(/[=≈]/), end = eq.length > 1 ? nums(eq[eq.length - 1]) : [], cut = Math.max(last.lastIndexOf('='), last.lastIndexOf('≈'));
+  if (end.length !== 1 || Math.abs(end[0] - v) > 1e-9 || !nums(last.slice(0, cut < 0 ? last.length : cut)).some(x => Math.abs(x - v) < 1e-9)) return null;
+  return { v: J.F(v), step: prev.replace(/\.$/, '') };
+}
 const isEmpty = v => Array.isArray(v) ? v.some(x => !String(x).trim()) : typeof v === 'string' && !v.trim();
 function submit(input, force) {
   const k = kid(), c = sess.cur; if (!c || c.done) return;
@@ -714,18 +774,20 @@ function submit(input, force) {
   if (!force && isEmpty(input)) { c.almost = 'Put your answer in first. Stuck? Try the hint.'; return render(); }
   if (!force && r.almost) { c.almost = r.almost; return render(); }
   if (!force && !r.ok && r.msg) { c.almost = r.msg; return render(); }
+  const es = !force && !r.ok && !c.early && c.sk && !(r.trap && !STOPS.has(r.trap.tag)) ? earlyStop(c.sk, q, input) : null;
+  if (es) { c.early = es; c.almost = null; const mk = k.mis.early = k.mis.early || { n: 0 }; mk.n++; mk.last = Date.now(); save([k.id]); return render(); }
   c.almost = null; c.done = true; c.ok = r.ok; c.input = input; c.trap = r.trap; c.secs = secsOf(c); c.tStart = null; sess.secs = (sess.secs || 0) + c.secs;
   if (c.code && !c.jot) (sess.ink = sess.ink || {})[c.code] = { ink: c.ink || [], txt: c.wtxt || '' };
   if (c.jot) { if (r.ok) gain(k, 5); logIt(k, 'jot', c.code, r.ok); save([k.id]); return render(); }
   sess.total++; const sk = c.sk, retry = c.it.retry;
   const luck = r.ok && q.type === 'mc' && c.secs < 3 && (q.steps || []).length >= 2 && !triedIt(c);
-  bkt(k, sk, r.ok, { help: c.help > 1, guess: luck ? .5 : q.guess || (q.type === 'mc' ? 1 / q.choices.length : .12) });
+  bkt(k, sk, r.ok, { help: c.help > 1 || !!c.early, guess: luck ? .5 : q.guess || (q.type === 'mc' ? 1 / q.choices.length : .12) });
   c.askGuess = force ? '' : guessy(c, r, input); c.misTags = [];
   if (k.m[sk.id]) k.m[sk.id].seen = true;
   logIt(k, sk.subj, sk.id, r.ok, c.secs);
   if (r.ok && !c.help && !retry && k.m[sk.id]) k.m[sk.id].ts = (k.m[sk.id].ts || []).concat(c.secs).slice(-5);
   if (sk.subj === 'maths') addPage(k, c, input, r.ok);
-  if (r.ok) { sess.right++; c.xpGot = retry ? 5 : c.help > 1 ? 4 : c.help ? 7 : 10; gain(k, c.xpGot); if (k.set.jotter && sk.subj === 'maths' && (!q.type || q.type === 'num') && !c.help && rand() < .3) { const at = Math.min(sess.queue.length, sess.i + 3 + Math.floor(rand() * 2)); sess.queue.splice(at, 0, { t: 'jot', code: c.code, a: q.a, skill: sk.title }); } }
+  if (r.ok) { sess.right++; c.xpGot = retry ? 5 : c.help > 1 ? 4 : c.help || c.early ? 7 : 10; gain(k, c.xpGot); if (k.set.jotter && sk.subj === 'maths' && (!q.type || q.type === 'num') && !c.help && rand() < .3) { const at = Math.min(sess.queue.length, sess.i + 3 + Math.floor(rand() * 2)); sess.queue.splice(at, 0, { t: 'jot', code: c.code, a: q.a, skill: sk.title }); } }
   else { if (r.trap && r.trap.tag) { k.mis[r.trap.tag] = k.mis[r.trap.tag] || { n: 0 }; k.mis[r.trap.tag].n++; k.mis[r.trap.tag].last = Date.now(); c.misTags.push(r.trap.tag); } afterWrong(k, c, sk); }
   if (q.mis && !r.ok) { k.mis[q.mis] = k.mis[q.mis] || { n: 0 }; k.mis[q.mis].n++; k.mis[q.mis].last = Date.now(); c.misTags.push(q.mis); }
   save([k.id]); render();
@@ -762,15 +824,16 @@ function vSession() {
   if (sess.kind === 'read') return vRead();
   if (sess.end) return vFinish();
   const c = sess.cur, s = SUBJ[sess.subj], dots = sess.queue.map((it, i) => it.t === 'learn' || it.t === 'lesson' ? '' : '<i class="' + (i < sess.i ? (it.ok === false ? 'no' : 'ok') : i === sess.i ? 'cur' : '') + '"></i>').join('');
-  const bar = '<div class="sbar"><button class="btn small ghost" data-act="quit">✕ Stop</button><span class="t">' + esc(sess.title) + '</span><span class="dots">' + dots + '</span>' + (sess.subj === 'maths' && onScreen(kid()) ? '<button class="btn small ghost" data-act="flip">My jotter</button>' : '') + '<span class="xp">+' + (sess.xp || 0) + ' XP</span></div>';
+  const bar = '<div class="sbar"><button class="btn small ghost quit" data-act="quit" aria-label="Stop">✕<span> Stop</span></button><span class="t">' + esc(sess.title) + '</span><span class="dots">' + dots + '</span>' + (sess.subj === 'maths' && onScreen(kid()) && !c.lesson ? '<button class="btn small ghost flipb" data-act="flip" aria-label="My jotter">' + BOOK_SVG + '<span>My jotter</span></button>' : '') + '<span class="xp">+' + (sess.xp || 0) + ' XP</span></div>';
   if (c.lesson) return vLesson(c, bar);
   if (c.learn) { const sk = c.sk, ex = sk.subj === 'maths' ? sk.gen() : null; return '<div class="stage">' + bar + '<div class="card learn ' + s.paper + '"><div class="qhead"><span class="skl">' + s.name + ' · Year ' + sk.year + (sk.tier ? ' · ' + (sk.tier === 'H' ? 'Higher' : 'Foundation & Higher') : '') + '</span>' + (sk.subj !== 'maths' ? '' : sk.calc === 'yes' ? calcYes() : sk.calc === 'some' ? calcYes('Calculator on some questions') : calcNo()) + '</div><h2>' + esc(sk.title) + '</h2><ul>' + sk.learn.map(l => '<li>' + (sk.subj === 'maths' ? l : esc(l)) + '</li>').join('') + '</ul>' + (ex ? '<div class="ex"><b>Worked example</b><div class="qt" style="font-size:19px;margin:8px 0">' + ex.q + '</div>' + (ex.pic || '') + stepsHTML(ex) + '</div>' : '') + '<div class="under"><button class="btn sub" data-act="next" data-focus>Start questions</button>' + (sampleFn ? '<button class="btn ghost" data-act="teachme">Explain this topic to me</button>' : '') + '</div><div id="aiout"></div></div></div>'; }
   const q = c.q, sk = c.sk;
   let body = '<div class="card ' + s.paper + '"><span class="code" title="Write this code next to your working">' + c.code + '</span><div class="qhead"><span class="skl">' + (c.jot ? 'Jotter check' : esc(sk.title) + (c.it.retry ? ' · similar question' : c.it.lessonTry && (sess.taught || {})[sk.id] ? ' · your turn' : '')) + '</span>' + (c.jot ? '' : calcBadge(q, sk)) + '</div><div class="qt">' + q.q + '</div>' + (q.pic || '') + (c.it.lessonTry && (sess.taught || {})[sk.id] && !c.done && q.plan ? '<p class="plan"><b>Remember the plan:</b> ' + q.plan + '</p>' : '');
   const scr = !c.jot && onScreen(kid()) && (sk.subj === 'maths' || q.type === 'num'); if (!c.done && !c.jot && c.nudged && !c.stuckOpen) body += idleHTML(c, sk); if (!c.done && !c.jot) body += toolsHTML(c, kid()); else if (scr && ((c.ink && c.ink.length) || (c.wtxt && c.wtxt.trim()))) body += workView(c);
-  if (q.type === 'mc') body += '<div class="choices">' + q.choices.map((ch, i) => '<button class="choice' + (c.done ? (i === q.a ? ' right' : String(c.input) === String(i) ? ' wrong' : '') : '') + '" data-act="mc" data-i="' + i + '"' + (c.done ? ' disabled' : '') + '><b>' + 'ABCD'[i] + '</b><span>' + ch + '</span></button>').join('') + '</div>';
-  else body += ansForm(q, c, 'ans', 'Check', sk.subj === 'maths' || q.type === 'num') + (c.done || q.type === 'text' ? '' : kbHTML(q));
   if (c.almost) body += '<div class="almost">' + esc(c.almost) + '</div>';
+  else if (c.early && !c.done) body += '<div class="almost near"><b>So close! ' + c.early.v + ' is right so far.</b> You’ve done this bit: ' + esc(c.early.step) + '. There’s one more step before it’s the answer. What’s left to do?</div>';
+  if (q.type === 'mc') body += '<div class="choices">' + q.choices.map((ch, i) => '<button class="choice' + (c.done ? (i === q.a ? ' right' : String(c.input) === String(i) ? ' wrong' : '') : '') + '" data-act="mc" data-i="' + i + '"' + (c.done ? ' disabled' : '') + '><b>' + 'ABCD'[i] + '</b><span>' + ch + '</span></button>').join('') + '</div>';
+  else body += ansForm(q, c, 'ans', 'Check', sk.subj === 'maths' || q.type === 'num') + (c.done || q.type === 'text' ? '' : kbHTML(q, c));
   if (!c.done && c.jot && onScreen(kid())) body += '<div class="under" style="margin-top:12px"><button class="btn small ghost" data-act="flip">Open my jotter</button><small>Find question ' + c.code + ' and read your answer.</small></div>';
   if (!c.done && !c.jot) {
     const sci = sk.subj !== 'maths', maxHelp = sci ? 1 : 2;
@@ -793,7 +856,8 @@ function vSession() {
     const nx = sess.queue[sess.i + 1];
     if (c.after === 'lesson') body += '<div class="park"><b>No more of these for now.</b> Let’s learn ' + esc(sk.title.toLowerCase()) + ' properly first, one small step at a time.</div>';
     else if (c.after === 'leave') body += '<div class="park"><b>Let’s leave this one for today.</b> ' + esc(S.teacher || 'Your teacher') + ' can see you found it tricky, and it will come back with a lesson another day.' + (nx ? ' On to something else.' : '') + '</div>';
-    body += '<div class="under"><button class="btn sub" data-act="next" data-focus>' + (!nx ? 'Finish' : nx.t === 'lesson' ? 'Learn it step by step' : nx.t === 'q' && nx.retry && nx.id === (sk && sk.id) ? 'Try a similar one' : 'Next question') + '</button>' + (!c.ok && sampleFn && !c.jot ? '<button class="btn ghost" data-act="explain">Explain it another way</button>' : '') + '</div><div id="aiout"></div></div>';
+    if (c.askGuess && c.guess == null) body += '</div>';
+    else body += '<div class="under"><button class="btn sub" data-act="next" data-focus>' + (!nx ? 'Finish' : nx.t === 'lesson' ? 'Learn it step by step' : nx.t === 'q' && nx.retry && nx.id === (sk && sk.id) ? 'Try a similar one' : 'Next question') + '</button>' + (!c.ok && sampleFn && !c.jot ? '<button class="btn ghost" data-act="explain">Explain it another way</button>' : '') + '</div><div id="aiout"></div></div>';
   }
   return '<div class="stage">' + bar + body + '</div></div>';
 }
@@ -983,7 +1047,14 @@ function kbKeys(q) {
   const L = isAlg(q) ? [vars[0] || 'x', vars[1] || (vars[0] === 'y' ? 'x' : 'y')] : ['%', ':'];
   return [['7', '8', '9', '÷', '(', ')', '⌫'], ['4', '5', '6', '×', L[0], '²', '^'], ['1', '2', '3', '−', L[1], '√', 'π'], ['0', '.', ',', '+', '=', '/', '↵'], ['◀', '▶', '<', '≤', '>', '≥', 'ABC']];
 }
-function kbHTML(q) {
+// the full maths keyboard only appears when it's needed: algebra, typed working or the calculator
+function padKeys(q, c) {
+  if (nativeKb || isAlg(q) || (c && (c.calcOn || (onScreen(kid()) && c.sk && workOpen(c) && !c.jdraw)))) return null;
+  const many = ['frac', 'multi', 'coord', 'ratio', 'stdform', 'surd', 'pf'].includes(q.type) || (c && busOf(q) && c.busOn !== false);
+  return [['7', '8', '9', '⌫'], ['4', '5', '6', many ? '▶' : ','], ['1', '2', '3', '−'], ['0', '.', '/', '↵']];
+}
+function kbHTML(q, c) {
+  const pk = padKeys(q, c); if (pk) return '<div class="kb np" role="group" aria-label="Number pad">' + pk.map(r => r.map(k => '<button type="button" tabindex="-1" class="kk' + (/^[0-9.]$/.test(k) ? ' n' : k === '↵' ? ' go' : ' f') + '" data-kb="' + esc(k) + '" aria-label="' + esc(k === '▶' ? 'Next box' : KBNAME[k] || k) + '">' + esc(k) + '</button>').join('')).join('') + '</div>';
   return '<div class="kb" role="group" aria-label="Maths keyboard">' + kbKeys(q).map(r => r.map(k => '<button type="button" tabindex="-1" class="kk' + (/^[0-9.,]$/.test(k) ? ' n' : k === '↵' ? ' go' : ['⌫', '◀', '▶', 'ABC'].includes(k) ? ' f' : '') + '" data-kb="' + esc(k) + '" aria-label="' + esc(KBNAME[k] || k) + '">' + (k === 'ABC' ? (nativeKb ? 'Pad' : 'ABC') : esc(k)) + '</button>').join('')).join('') + '</div>';
 }
 function kbTarget() {
@@ -1149,7 +1220,7 @@ function workedOther(sk) {
 function vFinish() {
   const k = kid(), pct = sess.total ? Math.round(sess.right / sess.total * 100) : 0;
   const moved = sess.before.map(([id, b]) => { const a = stat(k, SK[id]); return '<div class="row" style="--c:' + SUBJ[SK[id].subj].v + '"><span class="dot"></span><span><b>' + esc(SK[id].title) + '</b><small>' + label(b) + ' → ' + label(a) + '</small></span><span class="pill st-' + a + '" style="min-height:0;border:0"><i></i></span></div>'; }).join('');
-  return '<div class="stage"><div class="card ' + SUBJ[sess.subj].paper + '"><div class="result"><div class="big">' + sess.right + '/' + sess.total + '</div><div><h2>' + (pct >= 80 ? 'Excellent work' : pct >= 50 ? 'Good effort' : 'Tricky one — keep going') + '</h2><p>+' + (sess.xp || 0) + ' XP' + (sess.bonus ? ' (including +25 homework bonus)' : '') + (sess.secs ? ' · ' + Math.max(1, Math.round(sess.secs / 60)) + ' min' : '') + '</p></div></div>' + (sess.bonus ? '<p class="teach" style="margin-top:10px">All homework done today ★</p>' : '') + (sess.parked && sess.parked.length ? '<div class="park" style="margin-top:14px"><b>Left for another day:</b> ' + sess.parked.map(id => esc(SK[id].title)).join(', ') + '. These will start with a lesson next time.</div>' : '') + '<h3 style="margin-top:18px">Your skills</h3>' + moved + '<div class="under"><button class="btn sub" data-act="home">Back to today</button><button class="btn ghost" data-act="again">Practise these again</button></div></div></div>';
+  return '<div class="stage"><div class="card ' + SUBJ[sess.subj].paper + '"><div class="result fr1"><div class="score" style="--p:' + pct + '">' + ring(sess.right, Math.max(1, sess.total)) + '<b>' + sess.right + '<small>/' + sess.total + '</small></b></div><div><h2>' + (pct >= 80 ? 'Excellent work' : pct >= 50 ? 'Good effort' : 'Tricky one — keep going') + '</h2><p>+' + (sess.xp || 0) + ' XP' + (sess.bonus ? ' (including +25 homework bonus)' : '') + (sess.secs ? ' · ' + Math.max(1, Math.round(sess.secs / 60)) + ' min' : '') + '</p></div></div>' + (sess.bonus ? '<p class="teach" style="margin-top:10px">All homework done today ★</p>' : '') + (sess.parked && sess.parked.length ? '<div class="park" style="margin-top:14px"><b>Left for another day:</b> ' + sess.parked.map(id => esc(SK[id].title)).join(', ') + '. These will start with a lesson next time.</div>' : '') + '<h3 style="margin-top:18px">Your skills</h3>' + moved + '<div class="under"><button class="btn sub" data-act="home">Back to today</button><button class="btn ghost" data-act="again">Practise these again</button></div></div></div>';
 }
 const label = s => ({ slow: 'Right but slow', secure: 'Secure', learning: 'Learning', weak: 'Needs work', likely: 'Probably known', new: 'Not started' })[s];
 
@@ -1160,7 +1231,7 @@ function startPlace(subj, kidId) {
   if (resumeSess(subj === 'reading' ? 'rpl' : 'pl:' + subj)) return;
   if (subj === 'reading') { const L = Math.max(1, Math.min(11, k.year - 1)); sess = { kind: 'rplace', key: 'rpl', subj, level: L, hi: 0, lo: 12, n: 0, snip: null, qi: 0, got: 0, xp: 0 }; nextSnip(); return; }
   const strands = SUBJ[subj].strands.filter(st => skillsOf(subj).some(s => s.strand === st));
-  sess = { kind: 'place', key: 'pl:' + subj, subj, L: Math.max(1, Math.min(11, k.year)), steps: [2, 1.5, 1, 1, .75, .75, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5], max: subj === 'maths' ? (k.year >= 7 ? 16 : 12) : 12, n: 0, res: [], strands, si: Math.floor(rand() * strands.length), xp: 0, intro: true, used: {} };
+  sess = { kind: 'place', key: 'pl:' + subj, subj, L: Math.max(1, Math.min(11, k.placed[subj] ? workingAt(k, subj) + 1 : k.year - 1)), steps: [2, 1.5, 1, 1, .75, .75, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5], max: subj === 'maths' ? (k.year >= 7 ? 16 : 12) : 12, n: 0, res: [], strands, si: Math.floor(rand() * strands.length), xp: 0, intro: true, used: {} };
   render();
 }
 function placeNext() {
@@ -1181,7 +1252,7 @@ function placeAnswer(input, skip) {
   if (c.sk.subj === 'maths') { c.secs = secs; if (skip) c.reason = 'notlearnt'; addPage(k, c, skip ? '?' : input, r.ok, { pl: 1, s: 'Maths check-up', code: 'Q' + P.n }); }
   bkt(k, c.sk, r.ok, { guess: c.q.type === 'mc' ? 1 / c.q.choices.length : .12 }); logIt(k, P.subj, c.sk.id, r.ok, secs);
   if (r.ok && c.sk.subj === 'maths') k.m[c.sk.id].ts = (k.m[c.sk.id].ts || []).concat(secs).slice(-5);
-  if (r.trap && r.trap.tag) { k.mis[r.trap.tag] = k.mis[r.trap.tag] || { n: 0 }; k.mis[r.trap.tag].n++; k.mis[r.trap.tag].last = Date.now(); }
+  const tag = r.trap && r.trap.tag || (!skip && !r.ok && earlyStop(c.sk, c.q, input) ? 'early' : ''); if (tag) { k.mis[tag] = k.mis[tag] || { n: 0 }; k.mis[tag].n++; k.mis[tag].last = Date.now(); }
   P.L = Math.max(1, Math.min(11, P.L + (r.ok ? step : -step))); gain(k, 2); placeNext();
 }
 function placeEnd() {
@@ -1200,11 +1271,11 @@ function vPlace() {
   const c = P.cur, q = c.q;
   let body = '<div class="card ' + s.paper + '"><div class="qhead"><span class="skl">Question ' + P.n + ' of ' + P.max + '</span>' + calcBadge(q, c.sk) + '</div><div class="qt">' + q.q + '</div>' + (q.pic || '');
   body += toolsHTML(c, k);
-  if (q.type === 'mc') body += '<div class="choices">' + q.choices.map((ch, i) => '<button class="choice" data-act="pmc" data-i="' + i + '"><b>' + 'ABCD'[i] + '</b><span>' + ch + '</span></button>').join('') + '</div>';
-  else body += ansForm(q, c, 'pans', 'Next', c.sk.subj === 'maths' || q.type === 'num') + (q.type === 'text' ? '' : kbHTML(q));
   if (c.almost) body += '<div class="almost">' + esc(c.almost) + '</div>';
+  if (q.type === 'mc') body += '<div class="choices">' + q.choices.map((ch, i) => '<button class="choice" data-act="pmc" data-i="' + i + '"><b>' + 'ABCD'[i] + '</b><span>' + ch + '</span></button>').join('') + '</div>';
+  else body += ansForm(q, c, 'pans', 'Next', c.sk.subj === 'maths' || q.type === 'num') + (q.type === 'text' ? '' : kbHTML(q, c));
   body += '<div class="under"><span class="sp"></span><button class="btn small ghost" data-act="pskip" data-until="' + ((c.shownAt || 0) + 8000) + '">I haven’t learnt this yet</button></div></div>';
-  return '<div class="stage"><div class="sbar"><button class="btn small ghost" data-act="quit">✕ Stop</button><span class="t">' + s.name + ' check-up</span><span class="dots">' + Array.from({ length: P.max }, (_, i) => '<i class="' + (i < P.n - 1 ? 'ok' : i === P.n - 1 ? 'cur' : '') + '"></i>').join('') + '</span></div>' + body + '</div>';
+  return '<div class="stage"><div class="sbar"><button class="btn small ghost quit" data-act="quit" aria-label="Stop">✕<span> Stop</span></button><span class="t">' + s.name + ' check-up</span><span class="dots">' + Array.from({ length: P.max }, (_, i) => '<i class="' + (i < P.n - 1 ? 'ok' : i === P.n - 1 ? 'cur' : '') + '"></i>').join('') + '</span></div>' + body + '</div>';
 }
 
 /* ---------- reading placement ---------- */
@@ -1232,7 +1303,7 @@ function vRPlace() {
   if (P.end) { const p = nextPassage(k); return '<div class="stage"><div class="card lined"><div class="result"><div class="big">Y' + Math.floor(k.rlevel) + '</div><div><h2>Your reading level is Year ' + Math.floor(k.rlevel) + '</h2><p>+30 XP. Your library now starts at this level.</p></div></div><div class="under"><button class="btn sub" data-act="read" data-id="' + (p ? p.id : '') + '">Read “' + esc(p ? p.title : '') + '”</button><button class="btn ghost" data-act="home">Later</button></div></div></div>'; }
   if (!P.snip) return '';
   const q = P.snip.questions[P.qi];
-  return '<div class="stage"><div class="sbar"><button class="btn small ghost" data-act="quit">✕ Stop</button><span class="t">Reading check-up · passage ' + P.n + '</span></div><div class="card lined"><div class="passage">' + esc(P.snip.text) + '</div><div class="fb"><div class="skl">Question ' + (P.qi + 1) + ' of 3</div><div class="qt" style="font-size:20px">' + esc(q.q) + '</div><div class="choices">' + q.choices.map((ch, i) => '<button class="choice" data-act="rpmc" data-i="' + i + '"><b>' + 'ABCD'[i] + '</b><span>' + esc(ch) + '</span></button>').join('') + '</div></div></div></div>';
+  return '<div class="stage"><div class="sbar"><button class="btn small ghost quit" data-act="quit" aria-label="Stop">✕<span> Stop</span></button><span class="t">Reading check-up · passage ' + P.n + '</span></div><div class="card lined"><div class="passage">' + esc(P.snip.text) + '</div><div class="fb"><div class="skl">Question ' + (P.qi + 1) + ' of 3</div><div class="qt" style="font-size:20px">' + esc(q.q) + '</div><div class="choices">' + q.choices.map((ch, i) => '<button class="choice" data-act="rpmc" data-i="' + i + '"><b>' + 'ABCD'[i] + '</b><span>' + esc(ch) + '</span></button>').join('') + '</div></div></div></div>';
 }
 
 /* ---------- reading session ---------- */
@@ -1250,7 +1321,7 @@ function markVocab(p, text) {
 }
 function vRead() {
   const R = sess, p = R.p, n = p.sections.length, k = kid();
-  const bar = '<div class="sbar"><button class="btn small ghost" data-act="quit">✕ Stop</button><span class="t">' + esc(p.title) + '</span><span class="dots">' + p.sections.map((_, i) => '<i class="' + (i < R.sec || R.phase === 'q' || R.phase === 'write' || R.phase === 'done' ? 'ok' : i === R.sec ? 'cur' : '') + '"></i>').join('') + '</span><span class="xp">+' + (R.xp || 0) + ' XP</span></div>';
+  const bar = '<div class="sbar"><button class="btn small ghost quit" data-act="quit" aria-label="Stop">✕<span> Stop</span></button><span class="t">' + esc(p.title) + '</span><span class="dots">' + p.sections.map((_, i) => '<i class="' + (i < R.sec || R.phase === 'q' || R.phase === 'write' || R.phase === 'done' ? 'ok' : i === R.sec ? 'cur' : '') + '"></i>').join('') + '</span><span class="xp">+' + (R.xp || 0) + ' XP</span></div>';
   const gl = R.gl ? (p.vocab.find(v => v.word === R.gl) || null) : null;
   if (R.phase === 'read') return '<div class="stage">' + bar + '<div class="card lined"><div class="skl">' + p.genre + ' · Level ' + p.level + ' · part ' + (R.sec + 1) + ' of ' + n + '</div>' + (R.sec === 0 ? '<h2 style="margin-bottom:14px">' + esc(p.title) + '</h2>' : '') + (R.reread ? '<div class="almost">Read this part again carefully — then try the question once more.</div>' : '') + '<div class="passage">' + markVocab(p, p.sections[R.sec]) + '</div>' + (gl ? '<div class="note gloss"><b>' + esc(gl.word) + '</b>: ' + esc(gl.meaning) + '</div>' : '') + (R.fast ? '<div class="almost">That was very quick! Make sure you have read every line — the next question checks.</div>' : '') + '<div class="under"><button class="btn sub" data-act="readdone" data-focus>I’ve read this part</button><button class="btn ghost" data-act="speak">' + (speaking ? 'Stop reading' : 'Read aloud') + '</button></div></div></div>';
   if (R.phase === 'check') { const q = p.checks[R.sec], ord = R.ord; return '<div class="stage">' + bar + '<div class="card lined"><div class="skl">Quick check · the text is hidden</div><div class="qt">' + esc(q.q) + '</div><div class="choices">' + ord.map((j, i) => '<button class="choice" data-act="rcheck" data-i="' + j + '"><b>' + 'ABCD'[i] + '</b><span>' + esc(q.choices[j]) + '</span></button>').join('') + '</div></div></div>'; }
@@ -1328,7 +1399,7 @@ const A = {
   hw: b => { const k = kid(), it = k.hw.items[+b.dataset.i]; if (it.kind === 'place') startPlace(it.subj); else if (it.kind === 'read') startRead(it.pid, +b.dataset.i); else startPractice(it.subj, it.skills, it.per, +b.dataset.i); },
   hwsub: b => { const k = kid(), hw = buildHW(k), subj = b.dataset.subj; let i = hw.items.findIndex(x => x.subj === subj && !x.done); if (i < 0) { hw.items.push({ subj, kind: 'practice', extra: true, skills: pickSkills(k, subj, 3).map(s => s.id), per: 3 }); i = hw.items.length - 1; save([k.id]); } A.hw({ dataset: { i } }); },
   skill: b => skillDlg(b.dataset.id),
-  lesson: b => { closeDlg(); startLesson(b.dataset.id); },
+  lesson: b => { closeDlg(); if (view === 'teacher' && tKid && !sess) S.cur = tKid; startLesson(b.dataset.id); },
   practise: b => { closeDlg(); const sk = SK[b.dataset.id]; startPractice(sk.subj, [sk.id], sk.subj === 'maths' ? 5 : 6); },
   lskip: () => { const c = sess.cur; if (!c || !c.lesson) return; const k = kid(); if (k.m[c.sk.id]) k.m[c.sk.id].seen = true; c.it.skipped = true; next(); },
   solstep: b => { const c = sess.cur, key = b.dataset.w + 'N', d = +b.dataset.d; c[key] = Math.max(1, (c[key] || busSlipN(c, b.dataset.w)) + d); render(); keepSoon(); },
@@ -1394,7 +1465,7 @@ const A = {
   readdone: () => { const R = sess, w = R.p.sections[R.sec].split(/\s+/).length, secs = (Date.now() - R.t0) / 1000, k = kid(); if (!R.fast && secs < w / (k.year >= 7 ? 7 : 5)) { R.fast = true; return render(); } R.fast = false; R.reread = false; R.phase = 'check'; R.ord = shuffle(R.p.checks[R.sec].choices.map((_, i) => i)); try { ttsFn ? ttsFn.stop() : speechSynthesis.cancel(); } catch (e) { } speaking = false; render(); },
   rcheck: b => { const R = sess, k = kid(), q = R.p.checks[R.sec], ok = +b.dataset.i === q.a; if (ok) { gain(k, 5); R.checkGot++; R.sec++; R.tries = 0; R.t0 = Date.now(); R.gl = null; if (R.sec >= R.p.sections.length) { R.phase = 'q'; R.qi = 0; R.ord = ordFor(R.p.questions[0]); } else R.phase = 'read'; save([k.id]); render(); } else { R.tries++; if (R.tries >= 2) { toast('The answer was: ' + q.choices[q.a]); R.sec++; R.tries = 0; R.t0 = Date.now(); if (R.sec >= R.p.sections.length) { R.phase = 'q'; R.qi = 0; R.ord = ordFor(R.p.questions[0]); } else R.phase = 'read'; } else { R.phase = 'read'; R.reread = true; R.t0 = Date.now() - 600000; } logIt(k, 'reading', R.p.id + ':check', false); render(); } },
   rq: b => rqAnswer(+b.dataset.i),
-  rnext: () => { const R = sess; R.qdone = false; R.qi++; if (R.qi >= R.p.questions.length) { R.phase = 'write'; } else R.ord = ordFor(R.p.questions[R.qi]); render(); },
+  rnext: () => { const R = sess; R.qdone = false; R.qi++; if (R.qi >= R.p.questions.length) { R.phase = 'write'; } else R.ord = ordFor(R.p.questions[R.qi]); render(); scrollTo(0, 0); },
   gloss: b => { sess.gl = b.dataset.w; render(); },
   wsubmit: () => { const R = sess, k = kid(), t = ($('#draft') || {}).value || ''; R.draft = t; const a = autoMark(R.p, t); if (a.words < Math.min(8, R.p.write.minWords)) { toast('Write a bit more first — aim for ' + R.p.write.minWords + ' words.'); return; } const rec = k.rd[R.p.id] || (k.rd[R.p.id] = {}); rec.text = t.slice(0, 4000); rec.auto = { met: a.met, words: a.words }; rec.mark = null; rec.ai = null; gain(k, 20 + (a.enough ? 10 : 0)); readFinish(); },
   wskip: () => readFinish(),
